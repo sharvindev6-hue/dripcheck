@@ -4,14 +4,36 @@ import { itemCreateSchema } from '@/lib/schemas'
 import { normalizeItem, } from '@/lib/items'
 import { colorHex, inferFit, inferGarmentType } from '@/lib/garment'
 import { rateLimitPair } from '@/lib/rate-limit'
+import { readJsonBody } from '@/lib/http'
 
 export const dynamic = 'force-dynamic'
+
+/** Owner-scoped list. The browser never queries Postgres directly anymore. */
+export async function GET() {
+  const auth = await getAuth()
+  if (!auth) return unauthorized()
+
+  const { data, error } = await auth.supabase
+    .from('items')
+    .select('*')
+    .eq('user_id', auth.user.id)
+    .order('created_at', { ascending: false })
+
+  if (error) {
+    logServerError('items:list', error)
+    return serverError('could_not_load')
+  }
+
+  return NextResponse.json({
+    items: (data ?? []).map(row => normalizeItem(row as Record<string, unknown>)),
+  })
+}
 
 export async function POST(req: NextRequest) {
   const auth = await getAuth()
   if (!auth) return unauthorized()
 
-  const limit = rateLimitPair(auth.user.id, 'items:create', 60, 500)
+  const limit = await rateLimitPair(auth.user.id, 'items:create', 60, 500)
   if (!limit.ok) {
     return NextResponse.json(
       { error: 'rate_limited' },
@@ -19,14 +41,12 @@ export async function POST(req: NextRequest) {
     )
   }
 
-  let body: unknown
-  try {
-    body = await req.json()
-  } catch {
-    return badRequest('bad_json')
+  const body = await readJsonBody(req)
+  if (!body.ok) {
+    return NextResponse.json({ error: body.error }, { status: body.status })
   }
 
-  const parsed = itemCreateSchema.safeParse(body)
+  const parsed = itemCreateSchema.safeParse(body.data)
   if (!parsed.success) return badRequest('invalid_item')
   const input = parsed.data
 

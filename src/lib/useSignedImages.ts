@@ -1,7 +1,6 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
-import { createClient } from './supabase'
 import type { Item } from '@/types'
 
 /**
@@ -27,22 +26,27 @@ export function useSignedImages(items: Item[]): Record<string, string> {
       return
     }
 
-    const supabase = createClient()
     const byPath = new Map(targets.map(item => [item.image_path as string, item.id]))
 
     const signAll = async () => {
       const next: Record<string, string> = {}
       // Keep batches modest: a 1000-item closet should not be one giant
-      // signature request.
+      // signature request. Signing happens on the server so the session cookie
+      // can stay HttpOnly.
       for (let i = 0; i < targets.length; i += 100) {
         const paths = targets.slice(i, i + 100).map(item => item.image_path as string)
-        const { data } = await supabase.storage
-          .from('wardrobe-items')
-          .createSignedUrls(paths, 60 * 60)
-        for (const row of data ?? []) {
-          if (!row.signedUrl || !row.path) continue
-          const id = byPath.get(row.path)
-          if (id) next[id] = row.signedUrl
+        const response = await fetch('/api/images/sign', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ paths }),
+        })
+        if (!response.ok) continue
+        const payload = await response.json().catch(() => null)
+        const urls = (payload?.urls ?? {}) as Record<string, unknown>
+        for (const [path, signedUrl] of Object.entries(urls)) {
+          if (typeof signedUrl !== 'string') continue
+          const id = byPath.get(path)
+          if (id) next[id] = signedUrl
         }
       }
       if (!cancelled) setUrls(next)

@@ -7,6 +7,7 @@ import {
   unauthorized,
 } from '@/lib/api'
 import { profileUpdateSchema } from '@/lib/schemas'
+import { readJsonBody } from '@/lib/http'
 
 export const dynamic = 'force-dynamic'
 
@@ -25,21 +26,21 @@ export async function GET() {
     return serverError('could_not_load')
   }
 
-  return NextResponse.json({ profile: data ?? null })
+  // The auth email is the fallback for an account that has never saved a
+  // profile row; the browser no longer holds a session it can read.
+  return NextResponse.json({ profile: data ?? null, email: auth.user.email ?? null })
 }
 
 export async function PATCH(req: NextRequest) {
   const auth = await getAuth()
   if (!auth) return unauthorized()
 
-  let body: unknown
-  try {
-    body = await req.json()
-  } catch {
-    return badRequest('bad_json')
+  const body = await readJsonBody(req)
+  if (!body.ok) {
+    return NextResponse.json({ error: body.error }, { status: body.status })
   }
 
-  const parsed = profileUpdateSchema.safeParse(body)
+  const parsed = profileUpdateSchema.safeParse(body.data)
   if (!parsed.success) return badRequest('invalid_profile')
 
   const { data, error } = await auth.supabase

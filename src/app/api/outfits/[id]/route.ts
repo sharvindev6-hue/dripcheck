@@ -9,32 +9,32 @@ import {
 } from '@/lib/api'
 import { normalizeItem, normalizeOutfit } from '@/lib/items'
 import { outfitUpdateSchema, uuidSchema } from '@/lib/schemas'
+import { readJsonBody } from '@/lib/http'
 
 export const dynamic = 'force-dynamic'
 
 interface Context {
-  params: { id: string }
+  params: Promise<{ id: string }>
 }
 
 export async function PATCH(req: NextRequest, { params }: Context) {
+  const { id } = await params
   const auth = await getAuth()
   if (!auth) return unauthorized()
-  if (!uuidSchema.safeParse(params.id).success) return badRequest('bad_id')
+  if (!uuidSchema.safeParse(id).success) return badRequest('bad_id')
 
-  let body: unknown
-  try {
-    body = await req.json()
-  } catch {
-    return badRequest('bad_json')
+  const body = await readJsonBody(req)
+  if (!body.ok) {
+    return NextResponse.json({ error: body.error }, { status: body.status })
   }
 
-  const parsed = outfitUpdateSchema.safeParse(body)
+  const parsed = outfitUpdateSchema.safeParse(body.data)
   if (!parsed.success) return badRequest('invalid_outfit')
 
   const { data: existing, error: readError } = await auth.supabase
     .from('outfits')
     .select('*')
-    .eq('id', params.id)
+    .eq('id', id)
     .eq('user_id', auth.user.id)
     .maybeSingle()
 
@@ -51,7 +51,7 @@ export async function PATCH(req: NextRequest, { params }: Context) {
   const { data: saved, error } = await auth.supabase
     .from('outfits')
     .update(patch)
-    .eq('id', params.id)
+    .eq('id', id)
     .eq('user_id', auth.user.id)
     .select('*')
     .single()

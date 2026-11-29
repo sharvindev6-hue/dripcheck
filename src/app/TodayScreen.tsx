@@ -10,7 +10,6 @@ import Sheet from '@/components/Sheet'
 import Chat, { type ChatSeed } from '@/components/Chat'
 import { useToast } from '@/components/Toast'
 import { CheckIcon, SendIcon, WeatherIcon } from '@/components/icons'
-import { createClient } from '@/lib/supabase'
 import { normalizeItem, normalizeOutfit } from '@/lib/items'
 import { useSignedImages, imageFor } from '@/lib/useSignedImages'
 import { buildStats, itemCostPerWear } from '@/lib/stats'
@@ -210,28 +209,33 @@ export default function TodayScreen() {
     setLoading(true)
     setFatal(null)
     try {
-      const supabase = createClient()
-      const {
-        data: { user },
-      } = await supabase.auth.getUser()
-      if (!user) {
+      const [itemsResponse, outfitsResponse, profileResponse] = await Promise.all([
+        fetch('/api/items'),
+        fetch('/api/outfits?order=asc'),
+        fetch('/api/profile'),
+      ])
+
+      if (
+        itemsResponse.status === 401 ||
+        outfitsResponse.status === 401 ||
+        profileResponse.status === 401
+      ) {
         router.replace('/login')
         return
       }
+      if (!itemsResponse.ok || !outfitsResponse.ok) throw new Error('load failed')
 
-      const [itemsResult, outfitsResult, profileResult] = await Promise.all([
-        supabase.from('items').select('*').eq('user_id', user.id).order('created_at', { ascending: false }),
-        supabase.from('outfits').select('*').eq('user_id', user.id).order('date', { ascending: true }),
-        supabase.from('users').select('*').eq('id', user.id).maybeSingle(),
-      ])
+      const itemsPayload = await itemsResponse.json().catch(() => null)
+      const outfitsPayload = await outfitsResponse.json().catch(() => null)
+      const profilePayload = await profileResponse.json().catch(() => null)
 
-      if (itemsResult.error || outfitsResult.error) {
-        throw itemsResult.error ?? outfitsResult.error
-      }
-
-      const nextItems = (itemsResult.data ?? []).map(row => normalizeItem(row as Record<string, unknown>))
-      const nextOutfits = (outfitsResult.data ?? []).map(row => normalizeOutfit(row as Record<string, unknown>))
-      const rawProfile = profileResult.data
+      const nextItems: Item[] = Array.isArray(itemsPayload?.items)
+        ? itemsPayload.items.map((row: Record<string, unknown>) => normalizeItem(row))
+        : []
+      const nextOutfits: Outfit[] = Array.isArray(outfitsPayload?.outfits)
+        ? outfitsPayload.outfits.map((row: Record<string, unknown>) => normalizeOutfit(row))
+        : []
+      const rawProfile = profilePayload?.profile ?? null
       const nextProfile: Profile = {
         city: typeof rawProfile?.city === 'string' ? rawProfile.city : null,
         silhouette:

@@ -5,7 +5,6 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { CameraIcon, CloseIcon } from '@/components/icons'
 import { useToast } from '@/components/Toast'
-import { createClient } from '@/lib/supabase'
 import { colorHex } from '@/lib/garment'
 import type { Item } from '@/types'
 
@@ -34,21 +33,6 @@ const WARMTHS: Item['warmth'][] = ['hot', 'mild', 'cold']
 const MAX_BYTES = 4 * 1024 * 1024
 const ALLOWED = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/heic', 'image/heif']
 const EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'heic', 'heif']
-const MIME_BY_EXTENSION: Record<string, string> = {
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  png: 'image/png',
-  webp: 'image/webp',
-  heic: 'image/heic',
-  heif: 'image/heif',
-}
-
-function uploadMime(photo: File): string {
-  if (photo.type === 'image/jpg') return 'image/jpeg'
-  if (ALLOWED.includes(photo.type)) return photo.type
-  const extension = photo.name.split('.').pop()?.toLowerCase() ?? ''
-  return MIME_BY_EXTENSION[extension] ?? 'image/jpeg'
-}
 
 function label(value: string): string {
   return value.replace(/_/g, ' ').replace(/\b\w/g, char => char.toUpperCase())
@@ -277,23 +261,18 @@ export default function AddPage() {
   }
 
   const uploadPhoto = async (photo: Blob, name = 'photo.png'): Promise<string> => {
-    const supabase = createClient()
-    const {
-      data: { user },
-    } = await supabase.auth.getUser()
-    if (!user) throw new Error('not authenticated')
-
     const upload = photo instanceof File ? photo : new File([photo], name, { type: photo.type })
-    const extension = name.split('.').pop()?.toLowerCase() ?? 'png'
-    const safeExtension = EXTENSIONS.includes(extension) ? extension : 'png'
-    const path = `${user.id}/${crypto.randomUUID()}.${safeExtension}`
+    const form = new FormData()
+    form.append('file', upload)
 
-    const { error: uploadError } = await supabase.storage
-      .from('wardrobe-items')
-      .upload(path, upload, { contentType: uploadMime(upload), upsert: false })
-
-    if (uploadError) throw uploadError
-    return path
+    // Photos go through the server so EXIF/GPS is stripped and the bytes are
+    // re-encoded before anything is stored in the private bucket.
+    const response = await fetch('/api/uploads', { method: 'POST', body: form })
+    const data = await response.json().catch(() => null)
+    if (!response.ok || typeof data?.path !== 'string') {
+      throw new Error(typeof data?.error === 'string' ? data.error : 'upload_failed')
+    }
+    return data.path
   }
 
   const saveOne = async (event: React.FormEvent) => {
@@ -313,8 +292,13 @@ export default function AddPage() {
           imagePath = await uploadPhoto(uploadFile, uploadFile.name)
         } catch (uploadError) {
           console.error('[dripcheck:add] photo upload failed', uploadError)
-          setNotice('The photo could not upload, so this piece will use the drawn flat instead.')
-          showToast('Photo upload failed; the piece will use the drawn flat.', 'error')
+          const code = uploadError instanceof Error ? uploadError.message : ''
+          const message =
+            code === 'unsupported_image'
+              ? 'That photo format could not be read, so this piece will use the drawn flat. Save it as a JPG or PNG to keep a photo.'
+              : 'The photo could not upload, so this piece will use the drawn flat instead.'
+          setNotice(message)
+          showToast(message, 'error')
         }
       }
 
@@ -341,10 +325,13 @@ export default function AddPage() {
         // The row never landed, so do not leave its private object orphaned.
         if (imagePath) {
           try {
-            const supabase = createClient()
-            await supabase.storage.from('wardrobe-items').remove([imagePath])
+            await fetch('/api/uploads', {
+              method: 'DELETE',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ path: imagePath }),
+            })
           } catch {
-            // Best effort; the bucket policy may already have removed access.
+            // Best effort; the server checks ownership before removing.
           }
         }
         throw new Error(data?.error ?? 'save failed')

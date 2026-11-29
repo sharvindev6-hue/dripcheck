@@ -5,8 +5,13 @@
 
 import { AutoModel, AutoProcessor, RawImage } from '@huggingface/transformers'
 import sharp from 'sharp'
+import { MAX_IMAGE_PIXELS, MAX_STORED_EDGE } from './images'
 
 export const CUTOUT_MODEL_ID = 'studioludens/birefnet-lite-512'
+// Weights are fetched at runtime, so the revision is pinned to a commit. A
+// moving `main` would let a compromised upstream repo change the model that
+// runs over every user's photo without a code change here.
+export const CUTOUT_MODEL_REVISION = '962e67969ec6acec9c19fab76acee4f5e22e990c'
 export const CUTOUT_CREAM = '#EFE8D8'
 
 export interface CutoutResult {
@@ -44,8 +49,11 @@ function loadPipeline(): Promise<CutoutPipeline> {
   if (!globalForCutout.__dripcheckCutoutPipeline) {
     globalForCutout.__dripcheckCutoutPipeline = (async () => {
       const [model, processor] = await Promise.all([
-        AutoModel.from_pretrained(CUTOUT_MODEL_ID, { dtype: 'fp32' }),
-        AutoProcessor.from_pretrained(CUTOUT_MODEL_ID),
+        AutoModel.from_pretrained(CUTOUT_MODEL_ID, {
+          dtype: 'fp32',
+          revision: CUTOUT_MODEL_REVISION,
+        }),
+        AutoProcessor.from_pretrained(CUTOUT_MODEL_ID, { revision: CUTOUT_MODEL_REVISION }),
       ])
       return { model, processor }
     })().catch(error => {
@@ -62,7 +70,22 @@ function loadPipeline(): Promise<CutoutPipeline> {
  * formats sharp can decode all reach the model the same way.
  */
 export async function createCreamCutout(input: Buffer): Promise<CutoutResult> {
-  const normalized = await sharp(input).rotate().png().toBuffer()
+  // Decode with an explicit pixel budget and cap the working size before the
+  // model runs. A small compressed file must not be able to allocate gigabytes
+  // or force the full-resolution composite path.
+  const normalized = await sharp(input, {
+    limitInputPixels: MAX_IMAGE_PIXELS,
+    failOn: 'error',
+  })
+    .rotate()
+    .resize({
+      width: MAX_STORED_EDGE,
+      height: MAX_STORED_EDGE,
+      fit: 'inside',
+      withoutEnlargement: true,
+    })
+    .png()
+    .toBuffer()
   const image = await RawImage.fromBlob(
     new Blob([new Uint8Array(normalized)], { type: 'image/png' })
   )

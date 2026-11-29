@@ -76,6 +76,17 @@ const serverSchema = z.object({
   OPENWEATHER_API_KEY: optionalString,
   SUPABASE_SERVICE_ROLE_KEY: optionalString,
   DEMO_USER_EMAIL: optionalString,
+  // Canonical public origin. Set this in production so redirects, auth
+  // callbacks and magic links never depend on a request header.
+  PUBLIC_ORIGIN: optionalString,
+  // Extra hostnames accepted when PUBLIC_ORIGIN is not set.
+  ALLOWED_HOSTS: optionalString,
+  // Receives high-severity security alerts (Slack/Discord/PagerDuty webhook).
+  SECURITY_ALERT_WEBHOOK: optionalString,
+  // Salt for pseudonymising user ids and IPs in audit logs.
+  AUDIT_HASH_SALT: optionalString,
+  // Public contact shown in security.txt and the privacy page.
+  SECURITY_CONTACT: optionalString,
 })
 
 export type ServerEnv = z.infer<typeof serverSchema>
@@ -99,6 +110,11 @@ export function getServerEnv(): ServerEnv {
     OPENWEATHER_API_KEY: process.env.OPENWEATHER_API_KEY,
     SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY,
     DEMO_USER_EMAIL: process.env.DEMO_USER_EMAIL,
+    PUBLIC_ORIGIN: process.env.PUBLIC_ORIGIN,
+    ALLOWED_HOSTS: process.env.ALLOWED_HOSTS,
+    SECURITY_ALERT_WEBHOOK: process.env.SECURITY_ALERT_WEBHOOK,
+    AUDIT_HASH_SALT: process.env.AUDIT_HASH_SALT,
+    SECURITY_CONTACT: process.env.SECURITY_CONTACT,
   })
   return serverCache
 }

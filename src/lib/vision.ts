@@ -3,6 +3,7 @@
 // response or the database.
 
 import type { Item } from '@/types'
+import { sniffImageMime } from './images'
 
 export const GEMINI_MODEL = 'gemini-1.5-flash-latest'
 export const GEMINI_URL = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`
@@ -163,9 +164,11 @@ export async function callGeminiJson(
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS)
   try {
-    const response = await fetch(`${GEMINI_URL}?key=${apiKey}`, {
+    // The key goes in a header, never the query string: URLs end up in proxy
+    // logs, traces and browser history in ways headers do not.
+    const response = await fetch(GEMINI_URL, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
       body: JSON.stringify({
         contents: [
           {
@@ -278,13 +281,36 @@ function normaliseImageMime(file: File): string | null {
   return MIME_BY_EXTENSION[extension] ?? null
 }
 
-export function readUpload(
-  formData: FormData
-): { file: File; mime: string } | { error: string; status: number } {
+export type UploadResult =
+  | { buffer: Buffer; mime: string }
+  | { error: string; status: number }
+
+/**
+ * Read and validate an uploaded image exactly once. The declared MIME type is
+ * only a hint: the bytes must sniff as a real JPEG/PNG/WebP/HEIC before any
+ * route hands them to a model, the cutout pipeline or Storage.
+ */
+export async function readUpload(formData: FormData): Promise<UploadResult> {
   const file = formData.get('file')
   if (!(file instanceof File)) return { error: 'no_file', status: 400 }
-  const mime = normaliseImageMime(file)
-  if (!mime) return { error: 'bad_mime', status: 415 }
   if (file.size > MAX_IMAGE_BYTES) return { error: 'too_big', status: 413 }
-  return { file, mime }
+
+  let buffer: Buffer
+  try {
+    buffer = Buffer.from(await file.arrayBuffer())
+  } catch {
+    return { error: 'bad_file', status: 400 }
+  }
+  if (buffer.byteLength === 0) return { error: 'empty_file', status: 400 }
+  if (buffer.byteLength > MAX_IMAGE_BYTES) return { error: 'too_big', status: 413 }
+
+  const sniffed = sniffImageMime(buffer)
+  if (!sniffed) return { error: 'bad_mime', status: 415 }
+
+  // A declared type that disagrees with the actual bytes is treated as
+  // hostile rather than as a browser quirk.
+  const declared = normaliseImageMime(file)
+  if (declared && declared !== sniffed) return { error: 'bad_mime', status: 415 }
+
+  return { buffer, mime: sniffed }
 }

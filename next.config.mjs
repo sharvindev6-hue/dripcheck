@@ -1,48 +1,30 @@
 /** @type {import('next').NextConfig} */
 const isDev = process.env.NODE_ENV !== 'production'
 
-// Supabase may be a custom domain. Build the CSP from the configured origin so
-// signed image URLs and the auth client keep working, without guessing.
-let supabaseOrigin = ''
-try {
-  if (process.env.NEXT_PUBLIC_SUPABASE_URL) {
-    supabaseOrigin = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL).origin
-  }
-} catch {
-  supabaseOrigin = ''
-}
-
-const supabaseSources = [
-  "'self'",
-  'https://*.supabase.co',
-  'wss://*.supabase.co',
-  ...(supabaseOrigin ? [supabaseOrigin] : []),
-]
-
-const csp = [
-  "default-src 'self'",
-  "base-uri 'self'",
-  "frame-ancestors 'none'",
-  "object-src 'none'",
-  "form-action 'self'",
-  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ''}`,
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob: https://*.supabase.co https://images.unsplash.com" +
-    (supabaseOrigin ? ` ${supabaseOrigin}` : ''),
-  "font-src 'self' data:",
-  `connect-src ${supabaseSources.join(' ')}`,
-  "manifest-src 'self'",
-].join('; ')
-
+/**
+ * Static security headers. The Content-Security-Policy is NOT here: it needs a
+ * fresh nonce per response, so middleware builds it (see src/lib/csp.ts).
+ *
+ * @type {{ key: string, value: string }[]}
+ */
 const securityHeaders = [
-  { key: 'Content-Security-Policy', value: csp },
   { key: 'X-Content-Type-Options', value: 'nosniff' },
   { key: 'X-Frame-Options', value: 'DENY' },
-  { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+  // No referrer leaves the app: signed Supabase URLs and stock photos never
+  // learn which screen the user is on.
+  { key: 'Referrer-Policy', value: 'no-referrer' },
+  // Camera/mic/geolocation are not used by the product. The add screen opens
+  // the OS file/camera picker, which does not require the camera permission.
   {
     key: 'Permissions-Policy',
-    value: 'camera=(self), microphone=(), geolocation=()',
+    value:
+      'camera=(), microphone=(), geolocation=(), payment=(), usb=(), ' +
+      'magnetometer=(), gyroscope=(), accelerometer=()',
   },
+  { key: 'Cross-Origin-Opener-Policy', value: 'same-origin' },
+  { key: 'Cross-Origin-Resource-Policy', value: 'same-origin' },
+  { key: 'X-Permitted-Cross-Domain-Policies', value: 'none' },
+  { key: 'X-DNS-Prefetch-Control', value: 'off' },
   ...(isDev
     ? []
     : [
@@ -56,12 +38,19 @@ const securityHeaders = [
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   poweredByHeader: false,
+  // Native ONNX/Sharp modules must stay outside the server bundle.
+  serverExternalPackages: ['@huggingface/transformers', 'onnxruntime-node', 'sharp'],
   experimental: {
-    // Native ONNX/Sharp modules must stay outside the server bundle.
-    serverComponentsExternalPackages: ['@huggingface/transformers', 'onnxruntime-node', 'sharp'],
+    // No Server Actions are used, but if one is added its body is capped too.
+    serverActions: { bodySizeLimit: '32kb' },
   },
   async headers() {
     return [{ source: '/:path*', headers: securityHeaders }]
+  },
+  async rewrites() {
+    return [
+      { source: '/.well-known/security.txt', destination: '/api/security-txt' },
+    ]
   },
   images: {
     // Legacy public photos (seed data) plus Supabase signed URLs.
@@ -69,6 +58,7 @@ const nextConfig = {
       { protocol: 'https', hostname: '**.supabase.co' },
       { protocol: 'https', hostname: 'images.unsplash.com' },
     ],
+    dangerouslyAllowSVG: false,
   },
 }
 
