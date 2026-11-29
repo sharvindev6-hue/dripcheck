@@ -9,34 +9,36 @@ import {
 } from '@/lib/api'
 import { itemUpdateSchema, uuidSchema } from '@/lib/schemas'
 import { normalizeItem } from '@/lib/items'
+import { readJsonBody } from '@/lib/http'
 import { createAdminClient } from '@/lib/supabase-server'
+import { SECURITY_EVENTS, audit } from '@/lib/audit'
+import { recordSecuritySignal } from '@/lib/rate-limit'
 
 export const dynamic = 'force-dynamic'
 
 interface Context {
-  params: { id: string }
+  params: Promise<{ id: string }>
 }
 
 export async function PATCH(req: NextRequest, { params }: Context) {
+  const { id } = await params
   const auth = await getAuth()
   if (!auth) return unauthorized()
 
-  if (!uuidSchema.safeParse(params.id).success) return badRequest('bad_id')
+  if (!uuidSchema.safeParse(id).success) return badRequest('bad_id')
 
-  let body: unknown
-  try {
-    body = await req.json()
-  } catch {
-    return badRequest('bad_json')
+  const body = await readJsonBody(req)
+  if (!body.ok) {
+    return NextResponse.json({ error: body.error }, { status: body.status })
   }
 
-  const parsed = itemUpdateSchema.safeParse(body)
+  const parsed = itemUpdateSchema.safeParse(body.data)
   if (!parsed.success) return badRequest('invalid_item')
 
   const { data, error } = await auth.supabase
     .from('items')
     .update(parsed.data)
-    .eq('id', params.id)
+    .eq('id', id)
     .eq('user_id', auth.user.id)
     .select('*')
     .maybeSingle()
@@ -51,15 +53,16 @@ export async function PATCH(req: NextRequest, { params }: Context) {
 }
 
 export async function DELETE(_req: NextRequest, { params }: Context) {
+  const { id } = await params
   const auth = await getAuth()
   if (!auth) return unauthorized()
 
-  if (!uuidSchema.safeParse(params.id).success) return badRequest('bad_id')
+  if (!uuidSchema.safeParse(id).success) return badRequest('bad_id')
 
   const { data: row, error: readError } = await auth.supabase
     .from('items')
     .select('id, image_path')
-    .eq('id', params.id)
+    .eq('id', id)
     .eq('user_id', auth.user.id)
     .maybeSingle()
 
@@ -72,7 +75,7 @@ export async function DELETE(_req: NextRequest, { params }: Context) {
   const { error } = await auth.supabase
     .from('items')
     .delete()
-    .eq('id', params.id)
+    .eq('id', id)
     .eq('user_id', auth.user.id)
 
   if (error) {
@@ -91,6 +94,15 @@ export async function DELETE(_req: NextRequest, { params }: Context) {
       .remove([row.image_path])
     if (storageError) logServerError('items:delete-object', storageError)
   }
+
+  await audit(SECURITY_EVENTS.itemDeleted, {
+    outcome: 'success',
+    actor: auth.user.id,
+    route: 'items',
+    meta: { count: 1 },
+  })
+  // Bulk deletion is the destructive pattern worth alerting on.
+  await recordSecuritySignal('bulk_delete', auth.user.id, { route: 'items' })
 
   return NextResponse.json({ ok: true })
 }

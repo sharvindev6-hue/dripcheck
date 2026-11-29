@@ -14,6 +14,7 @@ import {
 } from '@/lib/api'
 import { rateLimitPair } from '@/lib/rate-limit'
 import { stylistRequestSchema } from '@/lib/schemas'
+import { readJsonBody } from '@/lib/http'
 import { normalizeItem } from '@/lib/items'
 import { callTextModel, getTextProvider } from '@/lib/ai'
 import {
@@ -33,6 +34,10 @@ export const dynamic = 'force-dynamic'
 export const maxDuration = 60
 
 const SYSTEM_PROMPT = `You are Milli, the DripCheck stylist. Warm, confident, concise — max 2 sentences. You MUST pick only from the provided wardrobe items. Never invent garments. Slots are strict: top_id must be a top, bottom_id a bottom, shoes_id shoes, outer_id an outer layer or null. Prefer clean items that suit the temperature and occasion. Reply with raw JSON only, no markdown: {"top_id":"","bottom_id":"","shoes_id":"","outer_id":null,"explanation":""}`
+
+// Cap what the paid model sees. The rules engine still scores the whole
+// wardrobe; this only bounds prompt size for very large closets.
+const MAX_AI_ITEMS = 120
 
 interface AiResponse {
   top_id?: string
@@ -91,15 +96,14 @@ export async function POST(req: NextRequest) {
   const auth = await getAuth()
   if (!auth) return unauthorized()
 
-  const limit = rateLimitPair(auth.user.id, 'stylist', 30, 300)
+  const limit = await rateLimitPair(auth.user.id, 'stylist', 30, 300)
   if (!limit.ok) return tooMany(limit)
 
-  let body: unknown
-  try {
-    body = await req.json()
-  } catch {
-    body = {}
+  const read = await readJsonBody(req)
+  if (!read.ok && read.status === 413) {
+    return NextResponse.json({ error: read.error }, { status: read.status })
   }
+  const body: unknown = read.ok ? read.data : {}
 
   const parsed = stylistRequestSchema.safeParse(body)
   if (!parsed.success) return badRequest('invalid_request')
@@ -160,8 +164,9 @@ export async function POST(req: NextRequest) {
 
   if (!getTextProvider()) return NextResponse.json(rulesResponse)
 
+  const promptItems = items.slice(0, MAX_AI_ITEMS)
   const payload = JSON.stringify({
-    items: items.map(item => ({
+    items: promptItems.map(item => ({
       id: item.id,
       name: item.name,
       category: item.category,

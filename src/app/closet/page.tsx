@@ -7,7 +7,6 @@ import ItemThumb from '@/components/ItemThumb'
 import Sheet from '@/components/Sheet'
 import { useToast } from '@/components/Toast'
 import { SearchIcon } from '@/components/icons'
-import { createClient } from '@/lib/supabase'
 import { normalizeItem } from '@/lib/items'
 import { imageFor, useSignedImages } from '@/lib/useSignedImages'
 import { itemCostPerWear } from '@/lib/stats'
@@ -35,22 +34,18 @@ export default function ClosetPage() {
     setLoading(true)
     setError(null)
     try {
-      const supabase = createClient()
-      const {
-        data: { user },
-      } = await supabase.auth.getUser()
-      if (!user) {
+      const response = await fetch('/api/items')
+      if (response.status === 401) {
         router.replace('/login')
         return
       }
-      const { data, error: queryError } = await supabase
-        .from('items')
-        .select('*')
-        .eq('user_id', user.id)
-        .order('created_at', { ascending: false })
-
-      if (queryError) throw queryError
-      setItems((data ?? []).map(row => normalizeItem(row as Record<string, unknown>)))
+      if (!response.ok) throw new Error('load failed')
+      const payload = await response.json().catch(() => null)
+      setItems(
+        Array.isArray(payload?.items)
+          ? payload.items.map((row: Record<string, unknown>) => normalizeItem(row))
+          : []
+      )
     } catch (loadError) {
       console.error('[dripcheck:closet]', loadError)
       setError('Your closet could not load. Check the Supabase setup and try again.')

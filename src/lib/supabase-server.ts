@@ -11,6 +11,17 @@ export async function createClient() {
     env.NEXT_PUBLIC_SUPABASE_URL,
     env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
     {
+      // Explicit cookie policy: never sent cross-site, never readable by
+      // page script, Secure on a real deployment, scoped to the whole app.
+      // The browser has no Supabase client anymore: every read and refresh
+      // happens on the server, so HttpOnly costs nothing and turns an XSS
+      // into a script that cannot exfiltrate the session token.
+      cookieOptions: {
+        path: '/',
+        sameSite: 'lax',
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+      },
       cookies: {
         getAll() {
           return cookieStore.getAll()

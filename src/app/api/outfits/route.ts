@@ -11,15 +11,44 @@ import { outfitCreateSchema } from '@/lib/schemas'
 import { normalizeItem, normalizeOutfit } from '@/lib/items'
 import { orderOutfitIds } from '@/lib/outfitSlots'
 import { rateLimitPair } from '@/lib/rate-limit'
+import { readJsonBody } from '@/lib/http'
 import type { Item } from '@/types'
 
 export const dynamic = 'force-dynamic'
+
+/** Owner-scoped list, used by Today and Looks instead of a browser query. */
+export async function GET(req: NextRequest) {
+  const auth = await getAuth()
+  if (!auth) return unauthorized()
+
+  const requested = Number(req.nextUrl.searchParams.get('limit') ?? '60')
+  const limit = Number.isFinite(requested)
+    ? Math.min(Math.max(Math.trunc(requested), 1), 200)
+    : 60
+  const ascending = req.nextUrl.searchParams.get('order') !== 'desc'
+
+  const { data, error } = await auth.supabase
+    .from('outfits')
+    .select('*')
+    .eq('user_id', auth.user.id)
+    .order('date', { ascending })
+    .limit(limit)
+
+  if (error) {
+    logServerError('outfits:list', error)
+    return serverError('could_not_load')
+  }
+
+  return NextResponse.json({
+    outfits: (data ?? []).map(row => normalizeOutfit(row as Record<string, unknown>)),
+  })
+}
 
 export async function POST(req: NextRequest) {
   const auth = await getAuth()
   if (!auth) return unauthorized()
 
-  const limit = rateLimitPair(auth.user.id, 'outfits:save', 60, 500)
+  const limit = await rateLimitPair(auth.user.id, 'outfits:save', 60, 500)
   if (!limit.ok) {
     return NextResponse.json(
       { error: 'rate_limited' },
@@ -27,14 +56,12 @@ export async function POST(req: NextRequest) {
     )
   }
 
-  let body: unknown
-  try {
-    body = await req.json()
-  } catch {
-    return badRequest('bad_json')
+  const body = await readJsonBody(req)
+  if (!body.ok) {
+    return NextResponse.json({ error: body.error }, { status: body.status })
   }
 
-  const parsed = outfitCreateSchema.safeParse(body)
+  const parsed = outfitCreateSchema.safeParse(body.data)
   if (!parsed.success) return badRequest('invalid_outfit')
   const input = parsed.data
 

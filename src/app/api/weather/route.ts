@@ -11,6 +11,7 @@ import {
 } from '@/lib/api'
 import { rateLimitPair } from '@/lib/rate-limit'
 import { weatherRequestSchema } from '@/lib/schemas'
+import { readJsonBody } from '@/lib/http'
 import { getServerEnv } from '@/lib/env'
 
 export const dynamic = 'force-dynamic'
@@ -27,17 +28,15 @@ export async function POST(req: NextRequest) {
   const auth = await getAuth()
   if (!auth) return unauthorized()
 
-  const limit = rateLimitPair(auth.user.id, 'weather', 30, 300)
+  const limit = await rateLimitPair(auth.user.id, 'weather', 30, 300)
   if (!limit.ok) return tooMany(limit)
 
-  let body: unknown
-  try {
-    body = await req.json()
-  } catch {
-    return badRequest('bad_json')
+  const body = await readJsonBody(req)
+  if (!body.ok) {
+    return NextResponse.json({ error: body.error }, { status: body.status })
   }
 
-  const parsed = weatherRequestSchema.safeParse(body)
+  const parsed = weatherRequestSchema.safeParse(body.data)
   if (!parsed.success) return badRequest('invalid_city')
 
   const city = parsed.data.city ?? 'Toronto'

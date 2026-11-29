@@ -8,6 +8,7 @@ import {
   unauthorized,
 } from '@/lib/api'
 import { chatRequestSchema } from '@/lib/schemas'
+import { readJsonBody } from '@/lib/http'
 import { normalizeItem } from '@/lib/items'
 import { rateLimitPair } from '@/lib/rate-limit'
 import {
@@ -138,17 +139,15 @@ export async function POST(req: NextRequest) {
   const auth = await getAuth()
   if (!auth) return unauthorized()
 
-  const limit = rateLimitPair(auth.user.id, 'chat', 30, 300)
+  const limit = await rateLimitPair(auth.user.id, 'chat', 30, 300)
   if (!limit.ok) return tooMany(limit)
 
-  let body: unknown
-  try {
-    body = await req.json()
-  } catch {
-    return badRequest('bad_json')
+  const body = await readJsonBody(req)
+  if (!body.ok) {
+    return NextResponse.json({ error: body.error }, { status: body.status })
   }
 
-  const parsed = chatRequestSchema.safeParse(body)
+  const parsed = chatRequestSchema.safeParse(body.data)
   if (!parsed.success) return badRequest('invalid_message')
   const input = parsed.data
 

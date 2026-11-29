@@ -1,19 +1,11 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { useRouter } from 'next/navigation'
 import { HangerIcon } from '@/components/icons'
-import { createClient } from '@/lib/supabase'
 import { hasPublicEnv } from '@/lib/env'
-
-function safeNext(value: string | null): string {
-  if (!value || !value.startsWith('/') || value.startsWith('//') || value.includes('\\')) return '/'
-  if (/[\u0000-\u001f]/.test(value)) return '/'
-  return value
-}
+import { safeNextPath } from '@/lib/redirect'
 
 export default function LoginForm() {
-  const router = useRouter()
   const [email, setEmail] = useState('')
   const [loading, setLoading] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
@@ -24,8 +16,7 @@ export default function LoginForm() {
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
-    const next = safeNext(params.get('next'))
-    setNextPath(next)
+    setNextPath(safeNextPath(params.get('next')))
 
     const errorCode = params.get('error')
     if (errorCode) {
@@ -35,17 +26,7 @@ export default function LoginForm() {
           : 'That sign-in link did not work. Send a fresh one.'
       )
     }
-
-    if (!configured) return
-    try {
-      const supabase = createClient()
-      supabase.auth.getSession().then(({ data }) => {
-        if (data.session) router.replace(next)
-      })
-    } catch {
-      // The setup notice below explains a missing environment.
-    }
-  }, [configured, router])
+  }, [])
 
   const sendLink = async (event: React.FormEvent) => {
     event.preventDefault()
@@ -55,14 +36,20 @@ export default function LoginForm() {
     setError(null)
 
     try {
-      const supabase = createClient()
-      const { error: authError } = await supabase.auth.signInWithOtp({
-        email: email.trim(),
-        options: {
-          emailRedirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(nextPath)}`,
-        },
+      // Server-side send: shared per-IP/per-address limits and an audit trail.
+      // The response is identical for every address, so it cannot be used to
+      // discover which emails have accounts.
+      const response = await fetch('/api/auth/magic-link', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: email.trim(), next: nextPath }),
       })
-      if (authError) throw authError
+
+      if (response.status === 429) {
+        setError('Too many links requested. Wait a few minutes and try again.')
+        return
+      }
+      if (!response.ok) throw new Error('send failed')
 
       setMessage('Check your inbox for the magic link. It signs you in on this device.')
       setEmail('')

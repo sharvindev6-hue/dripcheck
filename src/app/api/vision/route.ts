@@ -30,7 +30,7 @@ export async function POST(req: NextRequest) {
   const auth = await getAuth()
   if (!auth) return unauthorized()
 
-  const limit = rateLimitPair(auth.user.id, 'vision', 20, 150)
+  const limit = await rateLimitPair(auth.user.id, 'vision', 20, 150)
   if (!limit.ok) return tooMany(limit)
 
   let form: FormData
@@ -40,7 +40,7 @@ export async function POST(req: NextRequest) {
     return badRequest('bad_form')
   }
 
-  const upload = readUpload(form)
+  const upload = await readUpload(form)
   if ('error' in upload) {
     return NextResponse.json({ suggestedTags: null, error: upload.error }, { status: upload.status })
   }
@@ -52,7 +52,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ suggestedTags: null, error: 'no_key' }, { status: 503 })
   }
 
-  const base64 = Buffer.from(await upload.file.arrayBuffer()).toString('base64')
+  const base64 = upload.buffer.toString('base64')
 
   let result: Awaited<ReturnType<typeof callGeminiJson>>
   if (nvidiaKey) {

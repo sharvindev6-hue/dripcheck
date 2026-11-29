@@ -29,6 +29,11 @@ const instrumentSans = localFont({
   fallback: ['system-ui', 'sans-serif'],
 })
 
+// Each response carries a fresh CSP nonce (see src/middleware.ts), so pages must
+// be rendered per request. A statically prerendered page would ship scripts
+// without the nonce and the policy would block them.
+export const dynamic = 'force-dynamic'
+
 export const metadata: Metadata = {
   title: {
     default: 'DripCheck',

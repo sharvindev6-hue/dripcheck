@@ -7,7 +7,6 @@ import Mannequin from '@/components/Mannequin'
 import ItemArt from '@/components/ItemArt'
 import { useToast } from '@/components/Toast'
 import { HeartIcon } from '@/components/icons'
-import { createClient } from '@/lib/supabase'
 import { normalizeItem, normalizeOutfit } from '@/lib/items'
 import { toDrawable } from '@/lib/garment'
 import { addDaysLocal, getTodayLocalDateString } from '@/lib/date'
@@ -43,31 +42,29 @@ export default function LooksPage() {
     setLoading(true)
     setError(null)
     try {
-      const supabase = createClient()
-      const {
-        data: { user },
-      } = await supabase.auth.getUser()
-      if (!user) {
+      const [itemsResponse, outfitsResponse] = await Promise.all([
+        fetch('/api/items'),
+        fetch('/api/outfits?order=desc&limit=60'),
+      ])
+
+      if (itemsResponse.status === 401 || outfitsResponse.status === 401) {
         router.replace('/login')
         return
       }
+      if (!itemsResponse.ok || !outfitsResponse.ok) throw new Error('load failed')
 
-      const [itemsResult, outfitsResult] = await Promise.all([
-        supabase.from('items').select('*').eq('user_id', user.id),
-        supabase
-          .from('outfits')
-          .select('*')
-          .eq('user_id', user.id)
-          .order('date', { ascending: false })
-          .limit(60),
-      ])
-
-      if (itemsResult.error || outfitsResult.error) {
-        throw itemsResult.error ?? outfitsResult.error
-      }
-
-      setItems((itemsResult.data ?? []).map(row => normalizeItem(row as Record<string, unknown>)))
-      setOutfits((outfitsResult.data ?? []).map(row => normalizeOutfit(row as Record<string, unknown>)))
+      const itemsPayload = await itemsResponse.json().catch(() => null)
+      const outfitsPayload = await outfitsResponse.json().catch(() => null)
+      setItems(
+        Array.isArray(itemsPayload?.items)
+          ? itemsPayload.items.map((row: Record<string, unknown>) => normalizeItem(row))
+          : []
+      )
+      setOutfits(
+        Array.isArray(outfitsPayload?.outfits)
+          ? outfitsPayload.outfits.map((row: Record<string, unknown>) => normalizeOutfit(row))
+          : []
+      )
     } catch (loadError) {
       console.error('[dripcheck:looks]', loadError)
       setError('Saved looks could not load. Try again in a moment.')

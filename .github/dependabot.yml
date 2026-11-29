@@ -1,0 +1,36 @@
+version: 2
+
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: '06:00'
+      timezone: Etc/UTC
+    open-pull-requests-limit: 5
+    versioning-strategy: increase-if-necessary
+    groups:
+      # Framework and toolchain bumps are reviewed together so a React/Next
+      # major upgrade is one PR, not five conflicting ones.
+      framework:
+        patterns:
+          - next
+          - react
+          - react-dom
+          - eslint-config-next
+      dev-tooling:
+        dependency-type: development
+        update-types:
+          - minor
+          - patch
+    ignore:
+      # A Next.js major needs a build, a CSP check and a manual deploy check.
+      - dependency-name: next
+        update-types: ['version-update:semver-major']
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5

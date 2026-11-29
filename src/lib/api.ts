@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { createClient } from './supabase-server'
-import type { RateLimitResult } from './rate-limit'
+import type { RateLimitResult } from './rate-limit';
+import { SECURITY_EVENTS, audit } from './audit'
 
 export type ServerSupabase = Awaited<ReturnType<typeof createClient>>
 
@@ -17,7 +18,12 @@ export async function getAuth(): Promise<AuthContext | null> {
   } catch (configError) {
     // A missing Supabase config is a deployment problem, not an authenticated
     // request. Return 401 rather than leaking a 500 from every API route.
-    console.error('[dripcheck:auth:config]', configError)
+    void audit(SECURITY_EVENTS.serverError, {
+      severity: 'error',
+      route: 'auth:config',
+      meta: { reason: 'supabase_config' },
+    })
+    void configError
     return null
   }
 
@@ -67,5 +73,12 @@ export function tooMany(result: RateLimitResult) {
 
 /** Log server-side detail, return nothing useful to the client. */
 export function logServerError(scope: string, error: unknown) {
-  console.error(`[dripcheck:${scope}]`, error)
+  const message = error instanceof Error ? error.message : String(error)
+  // Structured line only: no stack trace, URL or credential can leak into a
+  // log aggregator through an upstream error object.
+  void audit(SECURITY_EVENTS.serverError, {
+    severity: 'error',
+    route: scope,
+    meta: { reason: message.slice(0, 200) || 'unknown' },
+  })
 }

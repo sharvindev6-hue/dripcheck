@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useToast } from '@/components/Toast'
 import { CheckIcon, LockIcon } from '@/components/icons'
-import { createClient } from '@/lib/supabase'
 import { normalizeItem, normalizeOutfit } from '@/lib/items'
 import { buildStats } from '@/lib/stats'
 import { getTodayLocalDateString } from '@/lib/date'
@@ -47,6 +46,9 @@ export default function YouPage() {
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [cityDraft, setCityDraft] = useState('')
+  const [deleteEmail, setDeleteEmail] = useState('')
+  const [confirmingDelete, setConfirmingDelete] = useState(false)
+  const [accountBusy, setAccountBusy] = useState<'export' | 'revoke' | 'delete' | null>(null)
 
   const today = getTodayLocalDateString()
 
@@ -54,29 +56,37 @@ export default function YouPage() {
     setLoading(true)
     setError(null)
     try {
-      const supabase = createClient()
-      const {
-        data: { user },
-      } = await supabase.auth.getUser()
-      if (!user) {
+      const [profileResponse, itemsResponse, outfitsResponse] = await Promise.all([
+        fetch('/api/profile'),
+        fetch('/api/items'),
+        fetch('/api/outfits?order=desc'),
+      ])
+
+      if (
+        profileResponse.status === 401 ||
+        itemsResponse.status === 401 ||
+        outfitsResponse.status === 401
+      ) {
         router.replace('/login')
         return
       }
-
-      const [profileResult, itemsResult, outfitsResult] = await Promise.all([
-        supabase.from('users').select('*').eq('id', user.id).maybeSingle(),
-        supabase.from('items').select('*').eq('user_id', user.id),
-        supabase.from('outfits').select('*').eq('user_id', user.id),
-      ])
-
-      if (profileResult.error || itemsResult.error || outfitsResult.error) {
-        throw profileResult.error ?? itemsResult.error ?? outfitsResult.error
+      if (!profileResponse.ok || !itemsResponse.ok || !outfitsResponse.ok) {
+        throw new Error('load failed')
       }
 
-      const row = profileResult.data
+      const profilePayload = await profileResponse.json().catch(() => null)
+      const itemsPayload = await itemsResponse.json().catch(() => null)
+      const outfitsPayload = await outfitsResponse.json().catch(() => null)
+
+      const row = profilePayload?.profile ?? null
       const nextProfile: Profile = {
-        id: user.id,
-        email: typeof row?.email === 'string' && row.email ? row.email : user.email ?? '',
+        id: typeof row?.id === 'string' ? row.id : '',
+        email:
+          typeof row?.email === 'string' && row.email
+            ? row.email
+            : typeof profilePayload?.email === 'string'
+              ? profilePayload.email
+              : '',
         size: SIZES.includes(row?.size as Size) ? (row?.size as Size) : null,
         silhouette:
           row?.silhouette === 'tailored' || row?.silhouette === 'relaxed' || row?.silhouette === 'oversized'
@@ -87,8 +97,16 @@ export default function YouPage() {
 
       setProfile(nextProfile)
       setCityDraft(nextProfile.city ?? '')
-      setItems((itemsResult.data ?? []).map(item => normalizeItem(item as Record<string, unknown>)))
-      setOutfits((outfitsResult.data ?? []).map(outfit => normalizeOutfit(outfit as Record<string, unknown>)))
+      setItems(
+        Array.isArray(itemsPayload?.items)
+          ? itemsPayload.items.map((item: Record<string, unknown>) => normalizeItem(item))
+          : []
+      )
+      setOutfits(
+        Array.isArray(outfitsPayload?.outfits)
+          ? outfitsPayload.outfits.map((outfit: Record<string, unknown>) => normalizeOutfit(outfit))
+          : []
+      )
     } catch (loadError) {
       console.error('[dripcheck:you]', loadError)
       setError('Your profile could not load. Try again in a moment.')
@@ -131,19 +149,47 @@ export default function YouPage() {
 
   const signOut = async () => {
     try {
-      const response = await fetch('/api/auth/signout', { method: 'POST' })
-      if (!response.ok) throw new Error('signout failed')
+      await fetch('/api/auth/signout', { method: 'POST' })
     } catch {
-      // Even if the request fails, clear the browser session.
-      try {
-        const supabase = createClient()
-        await supabase.auth.signOut()
-      } catch {
-        // Nothing else to clear; the middleware will still guard the app.
-      }
+      // The session cookie is HttpOnly, so only the server can clear it. The
+      // middleware still refuses every request once it expires.
     }
     router.replace('/login')
     router.refresh()
+  }
+
+  const revokeSessions = async () => {
+    if (accountBusy) return
+    setAccountBusy('revoke')
+    try {
+      const response = await fetch('/api/account/sessions', { method: 'POST' })
+      if (!response.ok) throw new Error('revoke failed')
+      showToast('Signed out of every device.')
+      window.location.assign('/login')
+    } catch {
+      showToast('Could not sign out other devices. Try again.', 'error')
+    } finally {
+      setAccountBusy(null)
+    }
+  }
+
+  const deleteAccount = async () => {
+    if (accountBusy || deleteEmail.trim().toLowerCase() !== (profile?.email ?? '').toLowerCase()) {
+      return
+    }
+    setAccountBusy('delete')
+    try {
+      const response = await fetch('/api/account', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ confirm: 'DELETE', email: deleteEmail.trim() }),
+      })
+      if (!response.ok) throw new Error('delete failed')
+      window.location.assign('/login')
+    } catch {
+      showToast('Could not delete the account. Nothing was removed.', 'error')
+      setAccountBusy(null)
+    }
   }
 
   if (loading) {
@@ -293,7 +339,77 @@ export default function YouPage() {
           <button type="button" className="rw danger" onClick={() => void signOut()}>
             <div className="t">Sign out</div>
           </button>
+          <button
+            type="button"
+            className="rw"
+            disabled={accountBusy !== null}
+            onClick={() => void revokeSessions()}
+          >
+            <div className="t">
+              Sign out of every device
+              <small>Revokes all active sessions for this account</small>
+            </div>
+          </button>
+          <a className="rw" href="/mfa">
+            <div className="t">
+              Two-factor authentication
+              <small>Require a code from your authenticator app</small>
+            </div>
+          </a>
+          <a className="rw" href="/api/account/export">
+            <div className="t">
+              Export my data
+              <small>Download your profile, pieces and looks as JSON</small>
+            </div>
+          </a>
+          <a className="rw" href="/privacy">
+            <div className="t">
+              Privacy and data
+              <small>What is stored, where it lives, who processes it</small>
+            </div>
+          </a>
+          <button
+            type="button"
+            className="rw danger"
+            onClick={() => setConfirmingDelete(value => !value)}
+            aria-expanded={confirmingDelete}
+          >
+            <div className="t">
+              Delete account
+              <small>Removes your photos, pieces, looks and sign-in</small>
+            </div>
+          </button>
         </div>
+
+        {confirmingDelete ? (
+          <div className="grp">
+            <div className="rw city-row">
+              <div className="t">
+                Type your email to confirm
+                <small>This cannot be undone</small>
+              </div>
+              <input
+                value={deleteEmail}
+                onChange={event => setDeleteEmail(event.target.value)}
+                placeholder={profile.email}
+                aria-label="Email to confirm account deletion"
+                className="cityinput"
+                autoComplete="off"
+              />
+            </div>
+            <button
+              type="button"
+              className="you-save"
+              disabled={
+                accountBusy !== null ||
+                deleteEmail.trim().toLowerCase() !== profile.email.toLowerCase()
+              }
+              onClick={() => void deleteAccount()}
+            >
+              {accountBusy === 'delete' ? 'Deleting…' : 'Delete permanently'}
+            </button>
+          </div>
+        ) : null}
 
         <div className="priv">
           <LockIcon size={22} />

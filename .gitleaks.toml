@@ -1,0 +1,13 @@
+title = 'DripCheck secret scanning'
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = 'Generated, vendored and fixture files with no real credentials.'
+paths = [
+  '''node_modules''',
+  '''\.next''',
+  '''package-lock\.json''',
+  '''docs/screenshots''',
+]
