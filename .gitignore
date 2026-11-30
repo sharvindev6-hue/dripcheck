@@ -48,3 +48,6 @@ pip-delete-this-directory.txt
 
 # Dev logs
 /tmp/dripcheck-*.log
+
+# Local scratch (logs, test artifacts, cookies)
+/tmp/
