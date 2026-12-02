@@ -97,7 +97,13 @@ function mutationGuard(request: NextRequest, pathname: string): NextResponse | n
   }
 
   const isUpload = UPLOAD_ROUTES.has(pathname)
-  const declared = Number(request.headers.get('content-length') ?? '')
+  const declaredHeader = request.headers.get('content-length')
+  // An absent or empty Content-Length means the body is chunked. Upload routes
+  // must declare a length so they cannot sidestep the cap below.
+  if (isUpload && (declaredHeader === null || declaredHeader.trim() === '')) {
+    return deny('length_required', 411)
+  }
+  const declared = Number(declaredHeader)
   if (isUpload && !Number.isFinite(declared)) {
     return deny('length_required', 411)
   }
