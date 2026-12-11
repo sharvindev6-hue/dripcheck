@@ -51,3 +51,7 @@ pip-delete-this-directory.txt
 
 # Local scratch (logs, test artifacts, cookies)
 /tmp/
+
+# local artifacts
+.env*.local
+npm-debug.log*
