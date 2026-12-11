@@ -211,3 +211,19 @@ desktop layout.
 ## License
 
 Private project. All rights reserved.
+
+## Scripts
+
+- `npm run dev` — `next dev`
+- `npm run build` — `next build`
+- `npm start` — `next start`
+- `npm run lint` — `next lint`
+- `npm run typecheck` — `tsc --noEmit`
+- `npm run test` — `vitest run`
+- `npm run test:watch` — `vitest`
+- `npm run test:coverage` — `vitest run --coverage`
+- `npm run check` — `npm run lint && npm run typecheck && npm run test`
+- `npm run verify:engine` — `tsx scripts/verify-engine.ts`
+- `npm run audit:prod` — `npm audit --omit=dev --audit-level=high`
+- `npm run security:smoke` — `node scripts/security-smoke.mjs`
+- `npm run sbom` — `npx --yes @cyclonedx/cyclonedx-npm@^4 --output-file sbom.json --omit dev`
