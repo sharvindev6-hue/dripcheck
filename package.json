@@ -2,6 +2,11 @@
   "name": "dripcheck",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/sharvindev6-hue/dripcheck.git"
+  },
   "engines": {
     "node": ">=20.9"
   },
